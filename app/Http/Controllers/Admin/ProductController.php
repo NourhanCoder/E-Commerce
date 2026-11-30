@@ -41,15 +41,15 @@ class ProductController extends Controller
      */
     public function store(ProductRequest $request)
     {
-       $data = $request->safe()->except('image');
+        $data = $request->safe()->except('image');
 
-       if ($request->hasFile('image')) {
+        if ($request->hasFile('image')) {
             $data['image'] = $this->images->store($request->file('image'), self::IMAGE_FOLDER);
         }
 
         Product::create($data);
 
-       return redirect()->route('admin.products.index')->with('success', 'Product created successfully.');
+        return redirect()->route('admin.products.index')->with('success', 'Product created successfully.');
     }
 
     /**
@@ -58,7 +58,7 @@ class ProductController extends Controller
     public function show(Product $product)
     {
         // Load the category and its parent in the same query
-        $product->load('category.parent'); 
+        $product->load('category.parent');
 
         return view('admin.products.show', compact('product'));
     }
@@ -68,7 +68,7 @@ class ProductController extends Controller
      */
     public function edit(Product $product)
     {
-         // All categories, to show them in the select
+        // All categories, to show them in the select
         $categories = Category::with('parent')->get();
 
         return view('admin.products.edit', compact('product', 'categories'));
@@ -79,21 +79,21 @@ class ProductController extends Controller
      */
     public function update(ProductRequest $request, Product $product)
     {
-       $data = $request->safe()->except('image');
-       $oldImage = $product->image;
+        $data = $request->safe()->except('image');
+        $oldImage = $product->image;
 
-     if ($request->hasFile('image')) {
-        $data['image'] = $this->images->store($request->file('image'), self::IMAGE_FOLDER);
-     }
+        if ($request->hasFile('image')) {
+            $data['image'] = $this->images->store($request->file('image'), self::IMAGE_FOLDER);
+        }
 
-     $product->update($data);
+        $product->update($data);
 
-      // Remove the old image only after the product was saved with the new one
-      if ($request->hasFile('image')) {
-        $this->images->delete($oldImage, self::IMAGE_FOLDER);
-      }
+        // Remove the old image only after the product was saved with the new one
+        if ($request->hasFile('image')) {
+            $this->images->delete($oldImage, self::IMAGE_FOLDER);
+        }
 
-     return redirect()->route('admin.products.index')->with('success', 'Product updated successfully.');
+        return redirect()->route('admin.products.index')->with('success', 'Product updated successfully.');
     }
 
     /**
@@ -101,11 +101,18 @@ class ProductController extends Controller
      */
     public function destroy(Product $product)
     {
-      $product->delete();
+        // The database would delete the book's lines from existing orders
+        if ($product->orderItems()->exists()) {
+            return redirect()->route('admin.products.index')->withErrors([
+                'error' => 'This book is part of existing orders and cannot be deleted. Set its stock to 0 instead.',
+            ]);
+        }
 
-      // Remove the image only after the product was deleted
-      $this->images->delete($product->image, self::IMAGE_FOLDER);
+        $product->delete();
 
-      return redirect()->route('admin.products.index')->with('success', 'Product deleted successfully.');
+        // Remove the image only after the product was deleted
+        $this->images->delete($product->image, self::IMAGE_FOLDER);
+
+        return redirect()->route('admin.products.index')->with('success', 'Product deleted successfully.');
     }
 }

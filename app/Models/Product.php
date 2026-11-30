@@ -24,6 +24,9 @@ class Product extends Model
         'category_id'
     ];
 
+    // A book with this stock or less is shown in the low-stock alert
+    public const LOW_STOCK_THRESHOLD = 5;
+
     public function category()
     {
         return $this->belongsTo(Category::class);
@@ -62,6 +65,12 @@ class Product extends Model
     // ==========================================
     // 1. Local Scopes (to improve queries in the controller)
     // ==========================================
+
+    // Books that are running out
+    public function scopeLowStock(Builder $query)
+    {
+        return $query->where('stock', '<=', self::LOW_STOCK_THRESHOLD);
+    }
 
     // Gets the product with its active discount
     public function scopeWithActiveDiscount(Builder $query)
