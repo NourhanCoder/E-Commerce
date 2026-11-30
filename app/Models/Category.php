@@ -25,4 +25,10 @@ class Category extends Model
     {
         return $this->hasMany(Product::class);
     }
+
+    // True if this category, or one of its sub-categories, has books
+    public function hasBooks(): bool
+    {
+        return $this->products()->exists() || $this->children()->orWhereHas('products')->exists();
+    }
 }

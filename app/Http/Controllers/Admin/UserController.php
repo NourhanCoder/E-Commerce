@@ -5,28 +5,41 @@ namespace App\Http\Controllers\Admin;
 
 use App\Models\User;
 use App\Models\Product;
-use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Storage;
+use App\Http\Requests\Admin\UserRequest;
+use App\Services\ImageStorage;
+use Illuminate\Support\Facades\Auth;
 
 class UserController extends Controller
 {
+    private const IMAGE_FOLDER = 'users';
+
+    public function __construct(private ImageStorage $images)
+    {
+        //
+    }
+
     /**
      * Display a listing of the resource.
      */
+
+    // Dashboard: the users and the low-stock alert
     public function index()
     {
-        // المنتجات اللي الكمية فيها أقل من أو تساوي 5
-        $lowStockProducts = Product::where('stock', '<=', 5)->get();
+        $lowStockProducts = Product::lowStock()->get();
         
         $users = User::orderBy('id', 'DESC')->paginate(5);
+
         return view('admin.dashboard', compact('users', 'lowStockProducts'));
     }
 
     public function toggle(User $user)
     {
-        // نقلب قيمة العمود "active" (لو كانت 1 تبقى 0، ولو كانت 0 تبقى 1)
+        if ($user->is(Auth::user())) {
+            return $this->refuseOwnAccount('deactivate');
+        }
+
+        // Flip the "active" value (1 becomes 0 and 0 becomes 1)
         $user->active = !$user->active;
         $user->save();
 
@@ -44,30 +57,17 @@ class UserController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(Request $request)
+    public function store(UserRequest $request)
     {
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|unique:users,email',
-            'type' => 'required|in:admin,customer', 
-            'password' => 'required|string|min:8|confirmed',
-            'image' => 'nullable|image|mimes:png,jpg,jpeg,gif,webp',
-        ]);
+        // The password is hashed by the cast on the User model
+        $data = $request->safe()->except('image');
+        $data['active'] = $request->has('active'); // checkbox
 
-        $imageName = null;
         if ($request->hasFile('image')) {
-            $imageName = time() . '.' . $request->image->extension();
-            $request->image->storeAs('users', $imageName, 'public');
+            $data['image'] = $this->images->store($request->file('image'), self::IMAGE_FOLDER);
         }
 
-        User::create([
-            'name'     => $request->name,
-            'email'    => $request->email,
-            'type'     => $request->type,
-            'password' => Hash::make($request->password),
-            'active'   => $request->has('active'), // checkbox value
-            'image' => $imageName,
-        ]);
+        User::create($data);
 
         return redirect()->route('admin.panel')->with('success', 'User created successfully.');
     }
@@ -91,35 +91,21 @@ class UserController extends Controller
     /**
      * Update the specified resource in storage.
      */
-    public function update(Request $request, User $user)
+    public function update(UserRequest $request, User $user)
     {
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|unique:users,email,' . $user->id,
-            'type' => 'required|in:admin,customer',
-            'image' => 'nullable|image|mimes:png,jpg,jpeg,gif,webp',
-        ]);
+        $data = $request->safe()->except('image');
+        $oldImage = $user->image;
 
-        $user->name = $request->name;
-        $user->email = $request->email;
-        $user->type = $request->type;
-
-        // لو المستخدم رفع صورة جديدة
         if ($request->hasFile('image')) {
-            // حذف الصورة القديمة 
-            if ($user->image && Storage::disk('public')->exists('users/' . $user->image)) {
-                Storage::disk('public')->delete('users/' . $user->image);
-            }
-
-            // حفظ الصورة الجديدة
-            $imageName = time() . '.' . $request->image->extension();
-            $request->image->storeAs('users', $imageName, 'public');
-            $user->image = $imageName;
+            $data['image'] = $this->images->store($request->file('image'), self::IMAGE_FOLDER);
         }
 
-        $user->save();
+        $user->update($data);
 
-        // $user->update($request->only('name', 'email', 'type'));
+        //Remove the old image only after the user was saved with the new one
+        if ($request->hasFile('image')) {
+            $this->images->delete($oldImage, self::IMAGE_FOLDER);
+        }
 
         return redirect()->route('admin.panel')->with('success', 'User updated successfully.');
     }
@@ -129,12 +115,29 @@ class UserController extends Controller
      */
     public function destroy(User $user)
     {
-        // حذف الصورة من مجلد التخزين (لو موجودة)
-        if ($user->image && Storage::disk('public')->exists('users/' . $user->image)) {
-            Storage::disk('public')->delete('users/' . $user->image);
+        if ($user->is(Auth::user())) {
+            return $this->refuseOwnAccount('delete');
         }
+        
+        // The database would delete the user's orders and payments along with the user
+        if ($user->orders()->exists()) {
+            return redirect()->route('admin.panel')->withErrors([
+                'error' => 'This user has orders and cannot be deleted. Deactivate the account instead.',
+            ]);
+        }
+
         $user->delete();
 
+        // Remove the image only after the user was deleted
+        $this->images->delete($user->image, self::IMAGE_FOLDER);
+
         return redirect()->route('admin.panel')->with('success', 'User deleted successfully.');
+    }
+
+    private function refuseOwnAccount(string $action)
+    {
+        return redirect()->route('admin.panel')->withErrors([
+            'error' => "You cannot {$action} your own account.",
+        ]);
     }
 }

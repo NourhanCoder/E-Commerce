@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Models\Category;
-use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\CategoryRequest;
 
 class CategoryController extends Controller
 {
@@ -13,8 +13,8 @@ class CategoryController extends Controller
      */
     public function index()
     {
-        $categories = Category::withCount('products')->with('parent')->
-        orderBy('id', 'DESC')->paginate(5);
+        $categories = Category::withCount('products')->with('parent')->orderBy('id', 'DESC')->paginate(5);
+
         return view('admin.categories.index', compact('categories'));
     }
 
@@ -23,26 +23,19 @@ class CategoryController extends Controller
      */
     public function create()
     {
-        $categories = Category::orderBy('name')->get(); // علشان نختار parent لو 
+        $categories = Category::orderBy('name')->get(); // to choose a parent
+
         return view('admin.categories.create', compact('categories'));
     }
 
     /**
      * Store a newly created resource in storage.
      */
-    public function store(Request $request)
+    public function store(CategoryRequest $request)
     {
-        $request->validate([
-        'name' => 'required|string|max:255',
-        'parent_id' => 'nullable|exists:categories,id',
-     ]);
+        Category::create($request->validated());
 
-     Category::create([
-        'name' => $request->name,
-        'parent_id' => $request->parent_id,
-     ]);
-
-     return redirect()->route('admin.categories.index')->with('success', 'Category added successfully!');
+        return redirect()->route('admin.categories.index')->with('success', 'Category added successfully!');
     }
 
     /**
@@ -50,8 +43,9 @@ class CategoryController extends Controller
      */
     public function show(Category $category)
     {
-          // نحمل العلاقة مع المنتجات + نعدهم
+        // Load the number of books and the parent
         $category->loadCount('products', 'parent');
+
         return view('admin.categories.show', compact('category'));
     }
 
@@ -60,28 +54,20 @@ class CategoryController extends Controller
      */
     public function edit(Category $category)
     {
-        // dd($category->parent_id);
-        $categories = Category::where('id', '!=', $category->id)->get(); // علشان ما يختارش نفسه كـ parent
+        // Every category except this one, so it cannot be its own parent
+        $categories = Category::where('id', '!=', $category->id)->get(); 
+
         return view('admin.categories.edit', compact('category', 'categories'));
-        
     }
 
     /**
      * Update the specified resource in storage.
      */
-    public function update(Request $request, Category $category)
+    public function update(CategoryRequest $request, Category $category)
     {
-        $request->validate([
-        'name' => 'required|string|max:255',
-        'parent_id' => 'nullable|exists:categories,id|not_in:' . $category->id, // علشان ما يكونش parent لنفسه
-     ]);
+        $category->update($request->validated());
 
-     $category->update([
-        'name' => $request->name,
-        'parent_id' => $request->parent_id,
-     ]);
-
-    return redirect()->route('admin.categories.index')->with('success', 'Category updated successfully!');
+        return redirect()->route('admin.categories.index')->with('success', 'Category updated successfully!');
     }
 
     /**
@@ -89,8 +75,15 @@ class CategoryController extends Controller
      */
     public function destroy(Category $category)
     {
-        $category->delete();
-        return redirect()->route('admin.categories.index')->with('success', 'Category deleted successfully!');
+        // The database would delete the books of this category (and of its sub-categories) too
+        if ($category->hasBooks()) {
+            return redirect()->route('admin.categories.index')->withErrors([
+                'error' => 'This category (or one of its sub-categories) still has books. Move or delete them first.',
+            ]);
+        }
 
+        $category->delete();
+        
+        return redirect()->route('admin.categories.index')->with('success', 'Category deleted successfully!');
     }
 }
